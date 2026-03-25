@@ -227,6 +227,34 @@ This is equivalent to filling in the CTFd setup form manually.
 
 After a reset, the instance will show the CTFd setup wizard again (or be auto-configured on the next `setup.py` run).
 
+#### `deploy_challenges.py` — Deploy challenges to instances
+
+Requires `ctfcli` (installed automatically in `.venv/`):
+
+```bash
+# Install ctfcli in a venv (one-time)
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# Deploy from a git repo to all instances
+python3 deploy_challenges.py https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges.git --subdir challenges
+
+# Deploy to a specific instance only
+python3 deploy_challenges.py ./my-challenges --instance default
+
+# Re-sync existing challenges (overwrite)
+python3 deploy_challenges.py https://... --subdir challenges --force
+
+# Deploy from a local directory (no git clone)
+python3 deploy_challenges.py ./local-challenges --no-clone
+```
+
+The script:
+1. Clones the challenge repository (or reads a local directory)
+2. Discovers all `challenge.yml` files (ctfcli-compatible format)
+3. For each target instance, creates a temporary ctfcli project and installs challenges using `ctf challenge install`
+4. Reads the `PRESET_ADMIN_TOKEN` from `docker-compose.yaml` for authentication
+5. Skips already-existing challenges unless `--force` is passed
+
 ### Generator
 
 ```bash
