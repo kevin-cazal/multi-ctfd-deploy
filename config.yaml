@@ -1,0 +1,32 @@
+# config.yaml — Project configuration.
+#
+# Each entry becomes a Docker Compose service with its own profile,
+# SQLite database, and volume directory under .data/<name>/.
+#
+# Start selectively:
+#   docker compose --profile spring --profile summer up
+#
+# Start all:
+#   docker compose --profile '*' up
+
+general:
+  base: ctfd
+
+ctfd:
+  revision: d6fc367
+
+# Set enabled: true to add an nginx container to docker-compose.yaml.
+# When disabled, nginx-ctfd.conf is still generated for your host nginx.
+nginx:
+  enabled: false
+  port: 80
+
+instances:
+  - name: default
+    port: 9000
+  - name: spring
+    port: 9001
+  # - name: summer
+  #   port: 9002
+  # - name: fall
+  #   port: 9003
