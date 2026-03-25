@@ -19,6 +19,7 @@ Then run with profiles:
 """
 
 import argparse
+import secrets
 import sys
 from collections import Counter
 from pathlib import Path
@@ -57,6 +58,11 @@ http {{
 """
 
 
+def generate_token() -> str:
+    """Generate a CTFd-style API token: ctfd_<64 hex chars>."""
+    return "ctfd_" + secrets.token_hex(32)
+
+
 def load_config(conf_path: Path) -> dict:
     """Load and validate the full config. Returns the raw config dict."""
     data = yaml.safe_load(conf_path.read_text())
@@ -77,10 +83,19 @@ def load_config(conf_path: Path) -> dict:
         errors.append("Missing or empty 'instances' list.")
     else:
         for i, inst in enumerate(instances):
+            tag = f"Instance #{i + 1}"
             if "name" not in inst:
-                errors.append(f"Instance #{i + 1}: missing 'name'.")
+                errors.append(f"{tag}: missing 'name'.")
             if "port" not in inst:
-                errors.append(f"Instance #{i + 1}: missing 'port'.")
+                errors.append(f"{tag}: missing 'port'.")
+
+            # Validate per-instance setup
+            setup = inst.get("setup")
+            if setup:
+                admin = setup.get("admin", {})
+                for field in ("name", "email", "password"):
+                    if field not in admin:
+                        errors.append(f"{tag} (setup.admin): missing '{field}'.")
 
     if errors:
         for e in errors:
@@ -115,6 +130,11 @@ def validate_config(data: dict) -> list[str]:
             if inst["port"] == nginx_port:
                 warnings.append(f"Nginx port {nginx_port} conflicts with instance '{inst['name']}'.")
 
+    # Warn about instances without setup config
+    for inst in instances:
+        if "setup" not in inst:
+            warnings.append(f"Instance '{inst['name']}' has no 'setup' block — manual setup required.")
+
     return warnings
 
 
@@ -123,6 +143,24 @@ def render_service(env: Environment, template_name: str, context: dict) -> dict:
     template = env.get_template(template_name)
     rendered = template.render(**context)
     return yaml.safe_load(rendered)
+
+
+def build_service_context(global_vars: dict, inst: dict, index: int, nginx_enabled: bool) -> dict:
+    """Build the full Jinja2 context for one instance, including setup vars and token."""
+    setup = inst.get("setup", {})
+    admin = setup.get("admin", {})
+
+    return {
+        **global_vars,
+        **inst,
+        "redis_db": index,
+        "nginx_docker": nginx_enabled,
+        # PRESET_ADMIN env vars
+        "setup_admin_name": admin.get("name", "admin"),
+        "setup_admin_email": admin.get("email", "admin@ctf.local"),
+        "setup_admin_password": admin.get("password", "changeme"),
+        "setup_token": generate_token(),
+    }
 
 
 def generate(
@@ -154,7 +192,8 @@ def generate(
         print(f"  nginx: {'enabled' if nginx_enabled else 'disabled'}" + (f" (port {nginx_port})" if nginx_enabled else ""))
         print(f"  instances: {len(instances)}")
         for i, inst in enumerate(instances):
-            print(f"    [{i}] ctfd-{inst['name']} on port {inst['port']} (redis db: {i})")
+            has_setup = "setup" in inst
+            print(f"    [{i}] ctfd-{inst['name']} on port {inst['port']} (redis db: {i}, setup: {'yes' if has_setup else 'no'})")
         if warnings:
             print(f"\n  {len(warnings)} warning(s) found.")
             sys.exit(1)
@@ -176,11 +215,16 @@ def generate(
         "networks": COMPOSE_SKELETON["networks"].copy(),
     }
 
+    # Build contexts (one per instance) — we reuse these for nginx too.
+    contexts = []
     for i, inst in enumerate(instances):
-        context = {**global_vars, **inst, "redis_db": i, "nginx_docker": nginx_enabled}
-        service_block = render_service(env, compose_template_path.name, context)
+        ctx = build_service_context(global_vars, inst, i, nginx_enabled)
+        contexts.append(ctx)
+
+        service_block = render_service(env, compose_template_path.name, ctx)
         compose["services"].update(service_block)
-        print(f"  + ctfd-{inst['name']} on port {inst['port']} (profile: {inst['name']}, path: /{base}/{inst['name']}/, redis db: {i})")
+        print(f"  + ctfd-{inst['name']} on port {inst['port']} "
+              f"(profile: {inst['name']}, path: /{base}/{inst['name']}/, redis db: {i})")
 
     compose["services"]["cache"] = CACHE_SERVICE
 
@@ -221,9 +265,8 @@ def generate(
     ]
 
     nginx_template = env.get_template(nginx_template_path.name)
-    for i, inst in enumerate(instances):
-        context = {**global_vars, **inst, "redis_db": i, "nginx_docker": nginx_enabled}
-        nginx_parts.append(nginx_template.render(**context))
+    for ctx in contexts:
+        nginx_parts.append(nginx_template.render(**ctx))
 
     nginx_output.write_text("\n".join(nginx_parts))
 
@@ -233,6 +276,7 @@ def generate(
         nginx_conf_path.write_text(NGINX_CONF_TEMPLATE.format(port=80))
         print(f"\n==> Generated {nginx_conf_path} (nginx wrapper config)")
 
+    # --- Print token summary ---
     print()
     print(f"==> Generated {compose_output} with {len(instances)} CTFd instance(s) + shared Redis cache.")
     print(f"==> Generated {nginx_output} with {len(instances)} location block(s).")
@@ -241,6 +285,10 @@ def generate(
     else:
         print(f"\n    Nginx Docker is disabled. Include in your host nginx:")
         print(f"      include /path/to/{nginx_output};")
+
+    print(f"\n==> PRESET_ADMIN_TOKEN per instance (use for API access):")
+    for ctx in contexts:
+        print(f"    ctfd-{ctx['name']}: {ctx['setup_token']}")
 
 
 def main():

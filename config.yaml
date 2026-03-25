@@ -4,29 +4,85 @@
 # SQLite database, and volume directory under .data/<name>/.
 #
 # Start selectively:
-#   docker compose --profile spring --profile summer up
+#   docker compose --profile spring --profile summer up -d
 #
 # Start all:
-#   docker compose --profile '*' up
+#   docker compose --profile '*' up -d
 
+# ── General ──────────────────────────────────────────────────────────
+# base: URL prefix — instances are served at /<base>/<name>/
 general:
   base: ctfd
 
+# ── CTFd source ──────────────────────────────────────────────────────
+# revision: git ref (tag, branch, or commit) checked out by update.sh
 ctfd:
   revision: d6fc367
 
-# Set enabled: true to add an nginx container to docker-compose.yaml.
-# When disabled, nginx-ctfd.conf is still generated for your host nginx.
+# ── Nginx ────────────────────────────────────────────────────────────
+# Set enabled: true to add an nginx container to docker-compose.
+# Leave false if you already have nginx on the host (just include nginx-ctfd.conf).
 nginx:
   enabled: false
   port: 80
 
+# ── Instances ────────────────────────────────────────────────────────
+# Each instance gets:
+#   - its own Docker Compose profile, SQLite DB, volumes, and Redis DB
+#   - a PRESET_ADMIN_TOKEN for immediate API access (auto-generated)
+#
+# Fields:
+#   name      — unique identifier (required)
+#   port      — host port mapped to CTFd :8000 (required)
+#   setup     — automated first-run config (optional, omit for manual setup)
+#
+# redis_db is auto-assigned (0, 1, 2, …) — do not set it manually.
+
 instances:
   - name: default
     port: 9000
-  - name: spring
-    port: 9001
+    setup:
+      admin:
+        name: admin
+        email: admin@ctf.local
+        password: changeme123       # ⚠ change this!
+      ctf_name: My CTF
+      ctf_description: A Capture The Flag competition
+      mode: users                   # users | teams
+      theme: core-beta              # core-beta | core
+
+  # - name: spring
+  #   port: 9001
+  #   setup:
+  #     admin:
+  #       name: admin
+  #       email: admin@spring.ctf
+  #       password: changeme123
+  #     ctf_name: Spring CTF
+  #     ctf_description: Spring semester CTF event
+  #     mode: users
+  #     theme: core-beta
+
   # - name: summer
   #   port: 9002
+  #   setup:
+  #     admin:
+  #       name: admin
+  #       email: admin@summer.ctf
+  #       password: changeme123
+  #     ctf_name: Summer CTF
+  #     ctf_description: Summer CTF event
+  #     mode: teams
+  #     theme: core-beta
+
   # - name: fall
   #   port: 9003
+  #   setup:
+  #     admin:
+  #       name: admin
+  #       email: admin@fall.ctf
+  #       password: changeme123
+  #     ctf_name: Fall CTF
+  #     ctf_description: Fall semester CTF event
+  #     mode: users
+  #     theme: core

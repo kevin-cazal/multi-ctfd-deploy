@@ -13,11 +13,24 @@ git clone <repo-url> && cd ctf_deploy_2
 # 2. Install Python dependencies
 pip install -r requirements.txt
 
-# 3. Run the full setup (clone CTFd, generate configs, start containers)
-./update.sh
+# 3. Edit config.yaml — set admin credentials, instance names, ports, etc.
+$EDITOR config.yaml
+
+# 4. Run the full setup (clone CTFd, generate configs, start containers,
+#    and auto-configure each instance)
+./update.sh --setup
 ```
 
-That's it. CTFd is now running at `http://localhost:9000/ctfd/default/` (default instance).
+That's it. CTFd instances are now running and configured:
+
+| Instance | URL |
+|---|---|
+| default | `http://localhost:9000/ctfd/default/` |
+| spring | `http://localhost:9001/ctfd/spring/` |
+
+Log in with the admin credentials from `config.yaml`. Each instance also has a
+pre-generated **API token** (`PRESET_ADMIN_TOKEN`) printed during generation —
+you can use it immediately for API access without logging into the web UI.
 
 ## Prerequisites
 
@@ -29,15 +42,16 @@ That's it. CTFd is now running at `http://localhost:9000/ctfd/default/` (default
 
 ```
 .
-├── config.yaml                    # Main configuration (instances, CTFd revision, nginx)
+├── config.yaml                    # Main configuration (instances, setup, CTFd revision, nginx)
 ├── ctfd-service.template.yaml     # Jinja2 template for each CTFd Docker service
 ├── nginx-ctfd.template.conf       # Jinja2 template for each nginx location block
 ├── generate_compose.py            # Reads config + templates, generates compose & nginx files
-├── update.sh                      # Full update: pull CTFd, generate, start
+├── setup.py                       # Auto-configure CTFd instances (admin, name, mode, theme)
+├── update.sh                      # Full update: pull CTFd, generate, start, (setup)
 ├── start.sh                       # Start instances
 ├── stop.sh                        # Stop instances
 ├── reset.sh                       # Stop + wipe instance data
-├── requirements.txt               # Python dependencies (jinja2, pyyaml)
+├── requirements.txt               # Python dependencies (jinja2, pyyaml, requests)
 ├── CTFd/                          # CTFd git submodule (checked out by update.sh)
 └── .data/                         # Runtime data (gitignored)
     ├── default/                   #   Per-instance: db/, uploads/, logs/
@@ -71,10 +85,26 @@ nginx:
 instances:
   - name: default
     port: 9000
+    setup:                         # per-instance setup config
+      admin:
+        name: admin
+        email: admin@ctf.local
+        password: changeme123
+      ctf_name: Default CTF
+      ctf_description: Default CTFd instance
+      mode: users
+      theme: core-beta
   - name: spring
     port: 9001
-  # - name: summer
-  #   port: 9002
+    setup:
+      admin:
+        name: admin
+        email: admin@spring.ctf
+        password: springpass456
+      ctf_name: Spring CTF
+      ctf_description: Spring CTF event
+      mode: users
+      theme: core-beta
 ```
 
 ### Instances
@@ -85,11 +115,52 @@ Each instance entry requires:
 |---|---|
 | `name` | Unique identifier. Becomes the Docker service name (`ctfd-<name>`), Compose profile, data directory, and URL path segment. |
 | `port` | Host port mapped to CTFd's internal port 8000. |
+| `setup` | *(optional)* Per-instance setup config — admin account, CTF name, mode, theme. Omit to use the web setup wizard manually. |
 
 The following are **auto-assigned** by the generator (no need to declare them):
 
 - **`redis_db`** — Assigned by instance index (0, 1, 2, …) to isolate Redis data between instances.
 - **`APPLICATION_ROOT`** — Set to `/<base>/<name>` for reverse proxy support.
+- **`PRESET_ADMIN_TOKEN`** — A random API token generated per instance and injected into the CTFd container. After setup completes, this token can be used immediately for API access (`Authorization: Token <token>`).
+- **`PRESET_ADMIN_NAME/EMAIL/PASSWORD`** — Injected from `setup.admin.*` so CTFd recognises the token holder as the admin.
+
+### Setup section
+
+Each instance can have its own `setup` block with admin credentials and CTF settings.
+The setup is applied **once** per instance — if an instance has already been configured
+(setup wizard completed), it is skipped.
+
+| Field | Description | Default |
+|---|---|---|
+| `setup.admin.name` | Admin username | `admin` |
+| `setup.admin.email` | Admin email | `admin@ctf.local` |
+| `setup.admin.password` | Admin password | — *(required)* |
+| `setup.ctf_name` | Event name displayed in CTFd | *(instance name)* |
+| `setup.ctf_description` | Event description | `""` |
+| `setup.mode` | CTFd mode: `users` or `teams` | `users` |
+| `setup.theme` | CTFd theme name | `core-beta` |
+
+### PRESET_ADMIN_TOKEN — Pre-generated API token
+
+Each CTFd instance is started with a `PRESET_ADMIN_TOKEN` environment variable.
+This is a CTFd feature that:
+
+1. **Auto-creates the admin user** (from `PRESET_ADMIN_NAME/EMAIL/PASSWORD`) the
+   first time the token is used for an API call.
+2. **Provides immediate API access** — no need to log into the web UI to generate
+   a token from Settings → Access Tokens.
+
+The token is printed by `generate_compose.py` and by `setup.py` after each instance
+is configured. Use it with `curl` or any HTTP client:
+
+```bash
+curl -H "Authorization: Token ctfd_abc123..." \
+     http://localhost:9000/ctfd/default/api/v1/users/me
+```
+
+Tokens are **regenerated** every time `generate_compose.py` runs. If you need a
+stable token, you can hard-code one in the `docker-compose.yaml` environment or
+generate a permanent token from the CTFd web UI after setup.
 
 ### Changing the CTFd version
 
@@ -108,11 +179,29 @@ This fetches from the CTFd remote, checks out the new revision, regenerates conf
 #### `update.sh` — Full update cycle
 
 ```bash
-./update.sh              # pull CTFd → generate → start all
-./update.sh --no-start   # pull CTFd → generate only
+./update.sh                  # pull CTFd → generate → start all
+./update.sh --setup          # … + auto-configure instances via setup.py
+./update.sh --setup --wait 120  # … with 120s readiness timeout per instance
+./update.sh --no-start       # pull CTFd → generate only (don't start)
 ```
 
-Reads `ctfd.revision` from `config.yaml`, ensures the CTFd submodule is at that revision, runs the generator, and starts all containers.
+Reads `ctfd.revision` from `config.yaml`, ensures the CTFd submodule is at that revision, runs the generator, and starts all containers. With `--setup`, it also runs `setup.py` to automatically configure fresh instances.
+
+#### `setup.py` — Auto-configure CTFd instances
+
+```bash
+python3 setup.py                  # setup all instances
+python3 setup.py default spring   # setup specific instances only
+python3 setup.py --wait 120       # wait up to 120s per instance
+```
+
+For each instance, the script:
+1. Waits for the CTFd instance to be reachable
+2. Checks if the setup wizard is still active (skips already-configured instances)
+3. POSTs the admin credentials, CTF name, mode, and theme to the `/setup` endpoint
+4. Prints the `PRESET_ADMIN_TOKEN` for API access
+
+This is equivalent to filling in the CTFd setup form manually.
 
 #### `start.sh` — Start instances
 
@@ -136,7 +225,7 @@ Reads `ctfd.revision` from `config.yaml`, ensures the CTFd submodule is at that 
 ./reset.sh spring        # stop + delete only .data/spring/
 ```
 
-After a reset, the instance will show the CTFd setup wizard again.
+After a reset, the instance will show the CTFd setup wizard again (or be auto-configured on the next `setup.py` run).
 
 ### Generator
 
@@ -212,6 +301,10 @@ Jinja2 template for each CTFd Docker Compose service. Available variables:
 | `{{ base }}` | URL base from `general.base` |
 | `{{ redis_db }}` | Auto-assigned index |
 | `{{ nginx_docker }}` | `true` if Docker nginx is enabled |
+| `{{ setup_admin_name }}` | Admin name from `setup.admin.name` |
+| `{{ setup_admin_email }}` | Admin email from `setup.admin.email` |
+| `{{ setup_admin_password }}` | Admin password from `setup.admin.password` |
+| `{{ setup_token }}` | Auto-generated `PRESET_ADMIN_TOKEN` |
 
 ### `nginx-ctfd.template.conf`
 

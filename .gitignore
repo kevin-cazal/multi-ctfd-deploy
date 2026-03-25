@@ -1,0 +1,13 @@
+# Generated files
+docker-compose.yaml
+nginx-ctfd.conf
+nginx.conf
+
+# Runtime data
+.data/
+
+# Python
+__pycache__/
+
+# Old stuff
+old

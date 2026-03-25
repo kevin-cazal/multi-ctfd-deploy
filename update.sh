@@ -7,8 +7,10 @@
 #   instances      — CTFd instances to generate and start
 #
 # Usage:
-#   ./update.sh            # full update: submodule + generate + start
-#   ./update.sh --no-start # update submodule + generate, but don't start containers
+#   ./update.sh                # full update: submodule + generate + start
+#   ./update.sh --no-start     # update submodule + generate, but don't start containers
+#   ./update.sh --setup        # also run automated CTFd setup after starting
+#   ./update.sh --setup --wait 120  # setup with custom readiness timeout
 #
 
 set -euo pipefail
@@ -18,11 +20,15 @@ cd "$SCRIPT_DIR"
 
 CONFIG="config.yaml"
 NO_START=false
+RUN_SETUP=false
+SETUP_WAIT=60
 
-for arg in "$@"; do
-    case "$arg" in
-        --no-start) NO_START=true ;;
-        *) echo "Unknown option: $arg" >&2; exit 1 ;;
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-start) NO_START=true; shift ;;
+        --setup)    RUN_SETUP=true; shift ;;
+        --wait)     SETUP_WAIT="$2"; shift 2 ;;
+        *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
 
@@ -71,4 +77,10 @@ else
     echo ""
     echo "==> Starting all instances ..."
     docker compose --profile '*' up -d --build
+fi
+
+# --- Automated setup ---
+if [[ "$RUN_SETUP" == true ]] && [[ "$NO_START" != true ]]; then
+    echo ""
+    python3 setup.py --wait "$SETUP_WAIT"
 fi

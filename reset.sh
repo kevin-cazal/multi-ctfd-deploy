@@ -10,12 +10,22 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# Data dirs may be root-owned (containers run as uid 0).
+# Use a container to remove them reliably without sudo.
+_rm_data() {
+    local dir="$1"
+    if [[ -d "$dir" ]]; then
+        docker run --rm -v "$(pwd)/$dir:/mnt/target" alpine sh -c 'rm -rf /mnt/target/*'
+        rm -rf "$dir"
+    fi
+}
+
 if [[ $# -eq 0 ]]; then
     echo "==> Stopping all containers ..."
     docker compose --profile '*' down
 
     echo "==> Removing all instance data (.data/) ..."
-    rm -rf .data/
+    _rm_data .data
 
     echo "==> Done. All instances reset."
 else
@@ -24,7 +34,7 @@ else
         docker compose --profile "$name" down
 
         echo "==> Removing .data/${name}/ ..."
-        rm -rf ".data/${name}/"
+        _rm_data ".data/${name}"
 
         echo "==> Done. Instance '${name}' reset."
     done

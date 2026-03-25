@@ -1,5 +1,6 @@
 ctfd-{{ name }}:
   build: CTFd
+  user: "0"       # Dockerfile uses USER 1001, but bind-mount dirs are root-owned
   restart: always
   ports:
     - "{{ port }}:8000"
@@ -15,6 +16,10 @@ ctfd-{{ name }}:
     - REVERSE_PROXY=true
     - APPLICATION_ROOT=/{{ base }}/{{ name }}
     - DATABASE_URL=sqlite:////var/db/ctfd.db
+    - PRESET_ADMIN_NAME={{ setup_admin_name }}
+    - PRESET_ADMIN_EMAIL={{ setup_admin_email }}
+    - PRESET_ADMIN_PASSWORD={{ setup_admin_password }}
+    - PRESET_ADMIN_TOKEN={{ setup_token }}
   volumes:
     - .data/{{ name }}/logs:/var/log/CTFd
     - .data/{{ name }}/uploads:/var/uploads
