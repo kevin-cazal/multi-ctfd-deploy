@@ -352,7 +352,7 @@ def deploy_to_instance(
                     if challenge_id is None:
                         raise RuntimeError(f"challenge '{api_name}' not found in CTFd after install")
 
-                    flag_file = challenge_dir / "flag.txt.gpg"
+                    flag_file = challenge_dir / "private" / "flag.txt.gpg"
                     if not flag_file.is_file():
                         raise FileNotFoundError(f"missing {flag_file}")
 
@@ -374,7 +374,7 @@ def deploy_to_instance(
                         if challenge_id is None:
                             raise RuntimeError(f"challenge '{api_name}' not found in CTFd")
 
-                        flag_file = challenge_dir / "flag.txt.gpg"
+                        flag_file = challenge_dir / "private" / "flag.txt.gpg"
                         if not flag_file.is_file():
                             raise FileNotFoundError(f"missing {flag_file}")
 
