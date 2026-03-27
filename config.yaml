@@ -49,7 +49,7 @@ instances:
       ctf_name: My CTF
       ctf_description: A Capture The Flag competition
       mode: users                   # users | teams
-      theme: core-beta              # core-beta | core
+      theme: core              # core | core-deprecated
 
   # - name: spring
   #   port: 9001
@@ -61,7 +61,7 @@ instances:
   #     ctf_name: Spring CTF
   #     ctf_description: Spring semester CTF event
   #     mode: users
-  #     theme: core-beta
+  #     theme: core
 
   # - name: summer
   #   port: 9002
@@ -73,7 +73,7 @@ instances:
   #     ctf_name: Summer CTF
   #     ctf_description: Summer CTF event
   #     mode: teams
-  #     theme: core-beta
+  #     theme: core
 
   # - name: fall
   #   port: 9003
@@ -86,3 +86,14 @@ instances:
   #     ctf_description: Fall semester CTF event
   #     mode: users
   #     theme: core
+
+# ── Challenges ───────────────────────────────────────────────────────
+# Git repository (or local path) containing ctfcli-compatible challenge.yml files.
+# deploy_challenges.py clones the repo, discovers all challenge.yml, and pushes
+# them to the selected instances via the CTFd REST API.
+#
+# Usage:
+#   python3 deploy_challenges.py <repo_or_path> [--subdir challenges] [--instance default]
+#
+# Example:
+#   python3 deploy_challenges.py https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges.git --subdir challenges
