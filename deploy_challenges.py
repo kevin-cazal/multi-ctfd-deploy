@@ -128,6 +128,117 @@ def find_challenge_ymls(root: Path) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
+# Flag handling
+# ---------------------------------------------------------------------------
+
+def decrypt_flag_file(flag_file: Path, passphrase: str) -> str:
+    """Decrypt a GPG-encrypted flag file and return the plaintext flag."""
+    with tempfile.NamedTemporaryFile(prefix="ctfd-flag-", delete=False) as tmp:
+        out_path = Path(tmp.name)
+    try:
+        # Equivalent to:
+        # gpg --batch --yes --decrypt \
+        #   --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+        #   -o "$out" "$f"
+        subprocess.run(
+            [
+                "gpg",
+                "--batch",
+                "--yes",
+                "--decrypt",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                passphrase,
+                "-o",
+                str(out_path),
+                str(flag_file),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return out_path.read_text(encoding="utf-8").strip()
+    finally:
+        out_path.unlink(missing_ok=True)
+
+
+def get_challenge_name(yml: Path) -> str:
+    """Read challenge display name from challenge.yml."""
+    data = yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Missing or invalid 'name' in challenge.yml")
+    return name.strip()
+
+
+def get_challenge_id(base_url: str, token: str, challenge_name: str) -> int | None:
+    """Find challenge ID in CTFd by exact challenge name."""
+    try:
+        r = requests.get(
+            f"{base_url}/api/v1/challenges",
+            headers={"Authorization": f"Token {token}",
+                     "Content-Type": "application/json"},
+            timeout=15,
+        )
+        r.raise_for_status()
+        items = r.json().get("data", [])
+        for item in items:
+            if item.get("name") == challenge_name:
+                cid = item.get("id")
+                if isinstance(cid, int):
+                    return cid
+    except requests.RequestException:
+        return None
+    return None
+
+
+def set_challenge_flag(base_url: str, token: str, challenge_id: int, flag_value: str) -> None:
+    """Create or update a static flag for a challenge via CTFd API."""
+    headers = {
+        "Authorization": f"Token {token}",
+        "Content-Type": "application/json",
+    }
+    try:
+        r = requests.get(f"{base_url}/api/v1/flags", headers=headers, timeout=15)
+        r.raise_for_status()
+        flags = r.json().get("data", [])
+        existing = [f for f in flags if f.get("challenge_id") == challenge_id and isinstance(f.get("id"), int)]
+
+        payload = {
+            "challenge_id": challenge_id,
+            "type": "static",
+            "content": flag_value,
+            "data": "",
+        }
+
+        if existing:
+            first = existing[0]
+            requests.patch(
+                f"{base_url}/api/v1/flags/{first['id']}",
+                headers=headers,
+                json=payload,
+                timeout=15,
+            ).raise_for_status()
+            # Keep one canonical flag per challenge.
+            for extra in existing[1:]:
+                requests.delete(
+                    f"{base_url}/api/v1/flags/{extra['id']}",
+                    headers=headers,
+                    timeout=15,
+                ).raise_for_status()
+        else:
+            requests.post(
+                f"{base_url}/api/v1/flags",
+                headers=headers,
+                json=payload,
+                timeout=15,
+            ).raise_for_status()
+    except requests.RequestException as e:
+        raise RuntimeError(f"CTFd flag API error: {e}") from e
+
+
+# ---------------------------------------------------------------------------
 # Instance readiness
 # ---------------------------------------------------------------------------
 
@@ -189,6 +300,7 @@ def deploy_to_instance(
     base_url: str,
     token: str,
     timeout: int,
+    gpg_passphrase: str,
     force: bool = False,
 ) -> int:
     """Install challenges to a single CTFd instance. Returns success count."""
@@ -213,7 +325,8 @@ def deploy_to_instance(
 
     ok = 0
     for yml in challenge_ymls:
-        challenge_name = yml.parent.name
+        challenge_dir = yml.parent
+        challenge_name = challenge_dir.name
         abs_yml = str(yml.resolve())
 
         cmd = [ctf_bin, "challenge", "install", abs_yml]
@@ -233,18 +346,47 @@ def deploy_to_instance(
             output = (result.stdout + result.stderr).strip()
 
             if result.returncode == 0:
-                # Check for "Success" in output
-                if "Success" in output or "Syncing existing" in output:
-                    print(f"    ✔ {challenge_name}")
+                try:
+                    api_name = get_challenge_name(yml)
+                    challenge_id = get_challenge_id(base_url, token, api_name)
+                    if challenge_id is None:
+                        raise RuntimeError(f"challenge '{api_name}' not found in CTFd after install")
+
+                    flag_file = challenge_dir / "private" / "flag.txt.gpg"
+                    if not flag_file.is_file():
+                        raise FileNotFoundError(f"missing {flag_file}")
+
+                    decrypted_flag = decrypt_flag_file(flag_file, gpg_passphrase)
+                    if not decrypted_flag:
+                        raise ValueError(f"decrypted flag is empty for {flag_file}")
+
+                    set_challenge_flag(base_url, token, challenge_id, decrypted_flag)
+                    print(f"    ✔ {challenge_name} (flag synced)")
                     ok += 1
-                else:
-                    print(f"    ✔ {challenge_name}")
-                    ok += 1
+                except Exception as e:
+                    print(f"    ✘ {challenge_name}: deployed but flag update failed: {e}")
             else:
                 # Check if it's a duplicate error (still a partial success)
                 if "already existing challenge" in output.lower() and not force:
-                    print(f"    ⏭  {challenge_name} (already exists, use --force to re-sync)")
-                    ok += 1  # Not a failure, just skipped
+                    try:
+                        api_name = get_challenge_name(yml)
+                        challenge_id = get_challenge_id(base_url, token, api_name)
+                        if challenge_id is None:
+                            raise RuntimeError(f"challenge '{api_name}' not found in CTFd")
+
+                        flag_file = challenge_dir / "private" / "flag.txt.gpg"
+                        if not flag_file.is_file():
+                            raise FileNotFoundError(f"missing {flag_file}")
+
+                        decrypted_flag = decrypt_flag_file(flag_file, gpg_passphrase)
+                        if not decrypted_flag:
+                            raise ValueError(f"decrypted flag is empty for {flag_file}")
+
+                        set_challenge_flag(base_url, token, challenge_id, decrypted_flag)
+                        print(f"    ⏭  {challenge_name} (already exists, flag synced)")
+                        ok += 1  # Not a failure, challenge existed and flag updated
+                    except Exception as e:
+                        print(f"    ✘ {challenge_name}: exists but flag update failed: {e}")
                 else:
                     print(f"    ✘ {challenge_name}: {output}")
         except subprocess.TimeoutExpired:
@@ -299,6 +441,11 @@ def main():
 
     ctf_bin = _find_ctf_bin()
     print(f"Using ctfcli: {ctf_bin}")
+
+    gpg_passphrase = os.environ.get("GPG_PASSPHRASE")
+    if not gpg_passphrase:
+        print("Error: GPG_PASSPHRASE is not set.", file=sys.stderr)
+        sys.exit(1)
 
     # --- Load project config ---
     conf_path = Path(args.config)
@@ -389,6 +536,7 @@ def main():
             base_url=base_url,
             token=token,
             timeout=args.wait,
+            gpg_passphrase=gpg_passphrase,
             force=args.force,
         )
         total_ok += ok
