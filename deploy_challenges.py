@@ -146,6 +146,113 @@ def wait_for_instance(base_url: str, timeout: int) -> bool:
     return False
 
 
+def _api_headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Token {token}",
+        "Content-Type": "application/json",
+    }
+
+
+def _challenge_id_by_name(base_url: str, token: str, name: str) -> int | None:
+    r = requests.get(
+        f"{base_url}/api/v1/challenges",
+        headers=_api_headers(token),
+        timeout=30,
+    )
+    r.raise_for_status()
+    for ch in r.json().get("data") or []:
+        if ch.get("name") == name:
+            return ch["id"]
+    return None
+
+
+def _list_challenge_file_ids(base_url: str, token: str, challenge_id: int) -> list[int]:
+    r = requests.get(
+        f"{base_url}/api/v1/files?type=challenge",
+        headers=_api_headers(token),
+        timeout=30,
+    )
+    r.raise_for_status()
+    return [
+        f["id"]
+        for f in r.json().get("data") or []
+        if f.get("challenge_id") == challenge_id
+    ]
+
+
+def _upload_file_at_location(
+    base_url: str,
+    token: str,
+    *,
+    challenge_id: int,
+    local_path: Path,
+    location: str,
+) -> None:
+    with local_path.open("rb") as fh:
+        r = requests.post(
+            f"{base_url}/api/v1/files",
+            headers={"Authorization": f"Token {token}"},
+            files={"file": (local_path.name, fh)},
+            data={
+                "challenge_id": challenge_id,
+                "type": "challenge",
+                "location": location,
+            },
+            timeout=120,
+        )
+    r.raise_for_status()
+
+
+def sync_predictable_files(
+    base_url: str,
+    token: str,
+    yml_path: Path,
+) -> list[str]:
+    """
+    Upload challenge files at location {slug}/{filename} so /files/{slug}/{filename} is stable.
+    Removes prior challenge file records first (e.g. random-path uploads from older deploys).
+    """
+    spec = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
+    files = spec.get("files") or []
+    if not files:
+        return []
+
+    slug = yml_path.parent.name
+    name = spec.get("name")
+    if not name:
+        return []
+
+    challenge_id = _challenge_id_by_name(base_url, token, name)
+    if challenge_id is None:
+        print(f"      ⚠ files: challenge '{name}' not found on server")
+        return []
+
+    for file_id in _list_challenge_file_ids(base_url, token, challenge_id):
+        requests.delete(
+            f"{base_url}/api/v1/files/{file_id}",
+            headers=_api_headers(token),
+            timeout=30,
+        ).raise_for_status()
+
+    uploaded: list[str] = []
+    for filename in files:
+        local_path = yml_path.parent / filename
+        if not local_path.is_file():
+            print(f"      ⚠ files: missing {local_path}")
+            continue
+        location = f"{slug}/{filename}"
+        _upload_file_at_location(
+            base_url,
+            token,
+            challenge_id=challenge_id,
+            local_path=local_path,
+            location=location,
+        )
+        uploaded.append(location)
+
+    return uploaded
+
+
 def verify_token(base_url: str, token: str) -> str | None:
     """Check that the API token works. Returns admin name or None."""
     try:
@@ -216,7 +323,7 @@ def deploy_to_instance(
         challenge_name = yml.parent.name
         abs_yml = str(yml.resolve())
 
-        cmd = [ctf_bin, "challenge", "install", abs_yml]
+        cmd = [ctf_bin, "challenge", "install", abs_yml, "--ignore", "files"]
         if force:
             cmd.append("--force")
 
@@ -233,13 +340,15 @@ def deploy_to_instance(
             output = (result.stdout + result.stderr).strip()
 
             if result.returncode == 0:
-                # Check for "Success" in output
-                if "Success" in output or "Syncing existing" in output:
-                    print(f"    ✔ {challenge_name}")
-                    ok += 1
-                else:
-                    print(f"    ✔ {challenge_name}")
-                    ok += 1
+                print(f"    ✔ {challenge_name}")
+                try:
+                    locations = sync_predictable_files(base_url, token, yml)
+                    for loc in locations:
+                        print(f"      ↳ /files/{loc}")
+                except requests.RequestException as exc:
+                    print(f"      ✘ files: {exc}")
+                    continue
+                ok += 1
             else:
                 # Check if it's a duplicate error (still a partial success)
                 if "already existing challenge" in output.lower() and not force:
@@ -375,7 +484,8 @@ def main():
     for inst in instances:
         name = inst["name"]
         port = inst["port"]
-        base_url = f"http://localhost:{port}/{base}/{name}"
+        app_root = inst.get("application_root", f"/{base}/{name}").rstrip("/")
+        base_url = f"http://localhost:{port}" + (f"/{app_root}" if app_root else "")
         token = tokens.get(name)
 
         if not token:

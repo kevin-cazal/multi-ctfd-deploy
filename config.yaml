@@ -1,99 +1,61 @@
 # config.yaml — Project configuration.
 #
 # Each entry becomes a Docker Compose service with its own profile,
-# SQLite database, and volume directory under .data/<name>/.
+# PostgreSQL database (on the shared postgres service), and volume directory
+# under .data/<name>/.
 #
 # Start selectively:
-#   docker compose --profile spring --profile summer up -d
+#   docker compose --profile osint_investigator --profile spring_camp up -d
 #
 # Start all:
 #   docker compose --profile '*' up -d
 
 # ── General ──────────────────────────────────────────────────────────
-# base: URL prefix — instances are served at /<base>/<name>/
 general:
   base: ctfd
 
 # ── CTFd source ──────────────────────────────────────────────────────
-# revision: git ref (tag, branch, or commit) checked out by update.sh
 ctfd:
-  revision: d6fc367
+  revision: 3.8.5
 
 # ── Nginx ────────────────────────────────────────────────────────────
-# Set enabled: true to add an nginx container to docker-compose.
-# Leave false if you already have nginx on the host (just include nginx-ctfd.conf).
 nginx:
   enabled: false
   port: 80
 
-# ── Instances ────────────────────────────────────────────────────────
-# Each instance gets:
-#   - its own Docker Compose profile, SQLite DB, volumes, and Redis DB
-#   - a PRESET_ADMIN_TOKEN for immediate API access (auto-generated)
-#
-# Fields:
-#   name      — unique identifier (required)
-#   port      — host port mapped to CTFd :8000 (required)
-#   setup     — automated first-run config (optional, omit for manual setup)
-#
-# redis_db is auto-assigned (0, 1, 2, …) — do not set it manually.
+# ── PostgreSQL ───────────────────────────────────────────────────────
+postgres:
+  image: postgres:16-alpine
+  user: ctfd
 
+# ── Instances ────────────────────────────────────────────────────────
 instances:
-  - name: default
+  - name: osint_investigator
     port: 9000
+    application_root: /
     setup:
       admin:
         name: admin
-        email: admin@ctf.local
-        password: changeme123       # ⚠ change this!
-      ctf_name: My CTF
-      ctf_description: A Capture The Flag competition
-      mode: users                   # users | teams
-      theme: core              # core | core-deprecated
+        email: admin@osint.ctf
+      ctf_name: OSINT Investigator CTF
+      ctf_description: Epitech Academy OSINT Investigator — ctfcli challenges
+      mode: users
+      theme: core
 
-  # - name: spring
-  #   port: 9001
-  #   setup:
-  #     admin:
-  #       name: admin
-  #       email: admin@spring.ctf
-  #       password: changeme123
-  #     ctf_name: Spring CTF
-  #     ctf_description: Spring semester CTF event
-  #     mode: users
-  #     theme: core
-
-  # - name: summer
-  #   port: 9002
-  #   setup:
-  #     admin:
-  #       name: admin
-  #       email: admin@summer.ctf
-  #       password: changeme123
-  #     ctf_name: Summer CTF
-  #     ctf_description: Summer CTF event
-  #     mode: teams
-  #     theme: core
-
-  # - name: fall
-  #   port: 9003
-  #   setup:
-  #     admin:
-  #       name: admin
-  #       email: admin@fall.ctf
-  #       password: changeme123
-  #     ctf_name: Fall CTF
-  #     ctf_description: Fall semester CTF event
-  #     mode: users
-  #     theme: core
+  - name: spring_camp
+    port: 9001
+    application_root: /
+    setup:
+      admin:
+        name: admin
+        email: admin@spring.ctf
+      ctf_name: Spring Camp CTF
+      ctf_description: Epitech Academy Spring Camp — ctfcli challenges
+      mode: users
+      theme: core
 
 # ── Challenges ───────────────────────────────────────────────────────
-# Git repository (or local path) containing ctfcli-compatible challenge.yml files.
-# deploy_challenges.py clones the repo, discovers all challenge.yml, and pushes
-# them to the selected instances via the CTFd REST API.
+#   python3 deploy_challenges.py <repo> --subdir challenges --instance <name>
 #
-# Usage:
-#   python3 deploy_challenges.py <repo_or_path> [--subdir challenges] [--instance default]
-#
-# Example:
-#   python3 deploy_challenges.py https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges.git --subdir challenges
+# OSINT: https://github.com/Manta-Epitech-Academy/osint_investigator_ctf_challenges
+# Spring: https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges

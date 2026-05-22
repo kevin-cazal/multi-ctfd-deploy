@@ -2,6 +2,7 @@
 docker-compose.yaml
 nginx-ctfd.conf
 nginx.conf
+secrets.yaml
 
 # Runtime data
 .data/

@@ -25,6 +25,8 @@ from pathlib import Path
 import requests
 import yaml
 
+from secrets_util import SECRETS_FILENAME, prepare_config
+
 # ---------------------------------------------------------------------------
 # Config loading
 # ---------------------------------------------------------------------------
@@ -145,7 +147,7 @@ def setup_instance(
         "user_mode": setup_cfg.get("mode", "users"),
         "name": admin.get("name", "admin"),
         "email": admin.get("email", "admin@ctf.local"),
-        "password": admin.get("password", "changeme"),
+        "password": admin["password"],
         "ctf_theme": setup_cfg.get("theme", "core-beta"),
         "nonce": nonce,
     }
@@ -193,6 +195,10 @@ def main():
         "--wait", type=int, default=60,
         help="Seconds to wait for each instance to become ready (default: 60)",
     )
+    parser.add_argument(
+        "--secrets", default=SECRETS_FILENAME,
+        help=f"Secrets file (default: {SECRETS_FILENAME})",
+    )
     args = parser.parse_args()
 
     conf_path = Path(args.config)
@@ -200,7 +206,15 @@ def main():
         print(f"Error: Config file '{conf_path}' not found.", file=sys.stderr)
         sys.exit(1)
 
-    data = load_config(conf_path)
+    secrets_path = Path(args.secrets)
+    if not secrets_path.is_file():
+        print(
+            f"Error: '{secrets_path}' not found. Run ./generate_compose.py first.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    data = prepare_config(load_config(conf_path), secrets_path, write=False)
     general = data.get("general", {})
     base = general.get("base", "ctfd")
     instances = data.get("instances", [])
