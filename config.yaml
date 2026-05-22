@@ -4,6 +4,9 @@
 # PostgreSQL database (on the shared postgres service), and volume directory
 # under .data/<name>/.
 #
+# application_root: short name (e.g. osint) or path (/osint). Generator and
+# deploy scripts normalize it to /osint in docker-compose and API URLs.
+#
 # Start selectively:
 #   docker compose --profile osint_investigator --profile spring_camp up -d
 #
@@ -31,26 +34,38 @@ postgres:
 # ── Instances ────────────────────────────────────────────────────────
 instances:
   - name: osint_investigator
-    port: 9000
-    application_root: /
+    port: 9100
+    application_root: osint
     setup:
       admin:
         name: admin
         email: admin@osint.ctf
       ctf_name: OSINT Investigator CTF
-      ctf_description: Epitech Academy OSINT Investigator — ctfcli challenges
+      ctf_description: Epitech Academy OSINT Investigator
       mode: users
       theme: core
 
   - name: spring_camp
-    port: 9001
-    application_root: /
+    port: 9101
+    application_root: spring
     setup:
       admin:
         name: admin
         email: admin@spring.ctf
       ctf_name: Spring Camp CTF
-      ctf_description: Epitech Academy Spring Camp — ctfcli challenges
+      ctf_description: Epitech Academy Spring Camp
+      mode: users
+      theme: core
+
+  - name: unamed
+    port: 9102
+    application_root: unamed
+    setup:
+      admin:
+        name: admin
+        email: admin@unamed.ctf
+      ctf_name: Unamed EA CTF
+      ctf_description: Epitech Academy Unamed
       mode: users
       theme: core
 

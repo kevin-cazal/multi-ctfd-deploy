@@ -4,14 +4,17 @@ Deploy multiple isolated [CTFd](https://github.com/CTFd/CTFd) instances from a s
 
 Each instance gets its own PostgreSQL database on a shared Postgres server, plus its own upload directory and log directory. A shared Redis cache is used for sessions (with per-instance Redis DB isolation). An nginx reverse proxy configuration is generated so every instance is reachable under a subpath (`/<base>/<name>/`) unless `application_root` overrides it.
 
-The default `config.yaml` runs two events side by side:
+The default `config.yaml` runs three events on separate ports with short URL prefixes:
 
-| Instance | Port | Challenge pack |
-|----------|------|----------------|
-| `osint_investigator` | 9000 | [osint_investigator_ctf_challenges](https://github.com/Manta-Epitech-Academy/osint_investigator_ctf_challenges) |
-| `spring_camp` | 9001 | [spring_camp_ctf_challenges](https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges) |
+| Instance | Port | URL prefix | `application_root` in config |
+|----------|------|------------|------------------------------|
+| `osint_investigator` | 9100 | http://localhost:9100/osint/ | `osint` → `/osint` in Docker |
+| `spring_camp` | 9101 | http://localhost:9101/spring/ | `spring` → `/spring` |
+| `unamed` | 9102 | http://localhost:9102/unamed/ | `unamed` → `/unamed` |
 
-Both use `application_root: /` so the UI is at `http://localhost:<port>/` (no `/ctfd/<name>/` prefix).
+Challenge packs: [osint_investigator_ctf_challenges](https://github.com/Manta-Epitech-Academy/osint_investigator_ctf_challenges), [spring_camp_ctf_challenges](https://github.com/Manta-Epitech-Academy/spring_camp_ctf_challenges).
+
+You may write `application_root` as a short name (`osint`) or a path (`/osint`); the generator normalizes it for `APPLICATION_ROOT` and for `deploy_challenges.py` / `setup.py`.
 
 ## Quick Start
 
@@ -36,8 +39,9 @@ Instances after setup:
 
 | Instance | URL |
 |----------|-----|
-| `osint_investigator` | http://localhost:9000/ |
-| `spring_camp` | http://localhost:9001/ |
+| `osint_investigator` | http://localhost:9100/osint/ |
+| `spring_camp` | http://localhost:9101/spring/ |
+| `unamed` | http://localhost:9102/unamed/ |
 
 Log in with the admin passwords from `secrets.yaml` (created on first `./generate_compose.py`). Each instance also has a pre-generated **API token** (`PRESET_ADMIN_TOKEN`) printed during generation — use it for API access without logging into the web UI.
 
@@ -139,26 +143,24 @@ postgres:
 
 instances:
   - name: osint_investigator
-    port: 9000
-    application_root: /
+    port: 9100
+    application_root: osint    # → APPLICATION_ROOT=/osint
     setup:
       admin:
         name: admin
         email: admin@osint.ctf
       ctf_name: OSINT Investigator CTF
-      ctf_description: Epitech Academy OSINT Investigator — ctfcli challenges
       mode: users
       theme: core
 
   - name: spring_camp
-    port: 9001
-    application_root: /
+    port: 9101
+    application_root: spring
     setup:
       admin:
         name: admin
         email: admin@spring.ctf
       ctf_name: Spring Camp CTF
-      ctf_description: Epitech Academy Spring Camp — ctfcli challenges
       mode: users
       theme: core
 ```
@@ -171,7 +173,7 @@ Each instance entry requires:
 |-------|-------------|
 | `name` | Unique identifier. Becomes `ctfd-<name>`, Compose profile, `.data/<name>/`, and Postgres DB `ctfd_<name>`. |
 | `port` | Host port mapped to CTFd's internal port 8000. |
-| `application_root` | *(optional)* URL prefix CTFd uses. `/` serves at `http://localhost:<port>/`; omit to use `/<base>/<name>/`. |
+| `application_root` | *(optional)* URL prefix: short name (`osint`) or path (`/osint`). Omit to use `/<base>/<name>/`. |
 | `setup` | *(optional)* Per-instance admin account, CTF name, mode, theme. Omit to use the web setup wizard manually. |
 
 The following are **auto-assigned** by the generator:
@@ -219,7 +221,7 @@ Print credentials: `./generate_compose.py --show-secrets`.
 
 ```bash
 curl -H "Authorization: Token ctfd_abc123..." \
-     http://localhost:9000/api/v1/users/me
+     http://localhost:9100/osint/api/v1/users/me
 ```
 
 Tokens are **regenerated** every time `generate_compose.py` runs. For a stable token, create one in the CTFd admin UI after setup.
@@ -311,7 +313,7 @@ python3 generate_compose.py --show-secrets
 
 ## Nginx Reverse Proxy
 
-With `application_root: /`, direct access on `http://localhost:<port>/` is enough for `osint_investigator` and `spring_camp`.
+Each instance is served under its prefix, e.g. `http://localhost:9100/osint/`. Host nginx `location` blocks must match (regenerate `nginx-ctfd.conf` or write `location /osint/` yourself).
 
 For subpath hosting (`/<base>/<name>/`), include the generated `nginx-ctfd.conf` in your host nginx:
 
@@ -331,23 +333,24 @@ If `POST .../api/v1/challenges/attempt` returns **403** and the UI shows `Cannot
 | Cause | What to do |
 |-------|------------|
 | Missing `CSRF-Token` | Log in as a player, hard-refresh `/challenges`, confirm the `attempt` request sends `CSRF-Token`. |
-| Wrong URL prefix | With `application_root: /`, use `http://localhost:9000/challenges` or `:9001` — not `/ctfd/<name>/`. |
+| Wrong URL prefix | Use `http://localhost:9100/osint/challenges`, not `/ctf/osint` unless that path is in `config.yaml` and compose. |
 | `localhost` vs `127.0.0.1` | Use one host consistently; cookies are host-specific. |
 | Embedded browser | Try Chrome/Firefox if Cursor’s browser drops cookies on API POSTs. |
 
 **Smoke test:**
 
 ```bash
-python3 verify_submit.py --base-url http://localhost:9000
-python3 verify_submit.py --base-url http://localhost:9001
+python3 verify_submit.py --base-url http://localhost:9100/osint
+python3 verify_submit.py --base-url http://localhost:9101/spring
 ```
 
 ## Architecture
 
 ```
               ┌──────────────────────────────────────────────┐
-              │  http://localhost:9000/  osint_investigator │
-              │  http://localhost:9001/  spring_camp        │
+              │  :9100/osint   osint_investigator            │
+              │  :9101/spring  spring_camp                   │
+              │  :9102/unamed  unamed                        │
               └───────────────┬──────────────┬─────────────┘
                               │              │
                  ┌────────────▼──┐    ┌──────▼─────────────┐
@@ -382,8 +385,8 @@ Built with `Dockerfile.ctfd` (CTFd + `psycopg2-binary`). Main variables:
 | Variable | Source |
 |----------|--------|
 | `{{ name }}` | e.g. `osint_investigator`, `spring_camp` |
-| `{{ port }}` | `9000`, `9001`, … |
-| `{{ application_root }}` | `/` or `/<base>/<name>` |
+| `{{ port }}` | `9100`, `9101`, … |
+| `{{ application_root }}` | Normalized path, e.g. `/osint` |
 | `{{ database_url }}` | `postgresql+psycopg2://…@postgres:5432/ctfd_<name>` |
 | `{{ setup_token }}` | `PRESET_ADMIN_TOKEN` |
 

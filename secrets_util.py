@@ -89,6 +89,28 @@ def resolve_secrets(config: dict, secrets_path: Path, *, write: bool) -> dict:
     return resolved
 
 
+def normalize_application_root(inst: dict, base: str = "ctfd") -> str:
+    """CTFd APPLICATION_ROOT: leading slash required; use '/' for site root."""
+    app_root = inst.get("application_root")
+    if app_root is None:
+        path = f"/{base}/{inst['name']}"
+    else:
+        path = str(app_root).strip() or "/"
+    if path != "/":
+        if not path.startswith("/"):
+            path = f"/{path}"
+        path = path.rstrip("/") or "/"
+    return path
+
+
+def build_instance_base_url(port: int, inst: dict, base: str = "ctfd") -> str:
+    """Build http://localhost:<port><APPLICATION_ROOT> for API/setup/deploy."""
+    path = normalize_application_root(inst, base)
+    if path == "/":
+        return f"http://localhost:{port}"
+    return f"http://localhost:{port}{path}"
+
+
 def apply_secrets_to_config(config: dict, resolved: dict) -> None:
     """Inject resolved passwords into *config* for compose generation and setup."""
     config.setdefault("postgres", {})

@@ -45,6 +45,8 @@ from pathlib import Path
 import requests
 import yaml
 
+from secrets_util import build_instance_base_url
+
 # ---------------------------------------------------------------------------
 # Resolve ctfcli binary
 # ---------------------------------------------------------------------------
@@ -255,17 +257,26 @@ def sync_predictable_files(
 
 def verify_token(base_url: str, token: str) -> str | None:
     """Check that the API token works. Returns admin name or None."""
+    url = f"{base_url}/api/v1/users/me"
     try:
         r = requests.get(
-            f"{base_url}/api/v1/users/me",
+            url,
             headers={"Authorization": f"Token {token}",
                      "Content-Type": "application/json"},
             timeout=10,
+            allow_redirects=False,
         )
         if r.ok:
             return r.json().get("data", {}).get("name")
-    except requests.RequestException:
-        pass
+        print(
+            f"  ✘ API {r.status_code} on {url} — "
+            "check APPLICATION_ROOT in config.yaml matches the running container "
+            "(grep APPLICATION_ROOT docker-compose.yaml), then "
+            "python3 generate_compose.py && docker compose up -d --force-recreate",
+            file=sys.stderr,
+        )
+    except requests.RequestException as exc:
+        print(f"  ✘ API request failed for {url}: {exc}", file=sys.stderr)
     return None
 
 
@@ -483,9 +494,7 @@ def main():
 
     for inst in instances:
         name = inst["name"]
-        port = inst["port"]
-        app_root = inst.get("application_root", f"/{base}/{name}").rstrip("/")
-        base_url = f"http://localhost:{port}" + (f"/{app_root}" if app_root else "")
+        base_url = build_instance_base_url(inst["port"], inst, base)
         token = tokens.get(name)
 
         if not token:

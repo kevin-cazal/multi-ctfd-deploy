@@ -29,7 +29,12 @@ from urllib.parse import quote_plus
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from secrets_util import SECRETS_FILENAME, load_secrets, prepare_config
+from secrets_util import (
+    SECRETS_FILENAME,
+    load_secrets,
+    normalize_application_root,
+    prepare_config,
+)
 
 COMPOSE_SKELETON: dict = {
     "services": {},
@@ -198,7 +203,7 @@ def build_service_context(
     setup = inst.get("setup", {})
     admin = setup.get("admin", {})
     base = global_vars["base"]
-    application_root = inst.get("application_root", f"/{base}/{inst['name']}")
+    application_root = normalize_application_root(inst, base)
     pg_user = pg_cfg.get("user", DEFAULT_POSTGRES["user"])
     pg_password = pg_cfg["password"]
 
@@ -302,11 +307,10 @@ def generate(
 
         service_block = render_service(env, compose_template_path.name, ctx)
         compose["services"].update(service_block)
-        app_root = inst.get("application_root", f"/{base}/{inst['name']}")
         db = pg_database_name(inst["name"])
         print(
             f"  + ctfd-{inst['name']} on port {inst['port']} "
-            f"(profile: {inst['name']}, APPLICATION_ROOT={app_root}, "
+            f"(profile: {inst['name']}, APPLICATION_ROOT={ctx['application_root']}, "
             f"redis db: {i}, postgres db: {db})"
         )
 

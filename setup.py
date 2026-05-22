@@ -25,7 +25,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from secrets_util import SECRETS_FILENAME, prepare_config
+from secrets_util import SECRETS_FILENAME, build_instance_base_url, prepare_config
 
 # ---------------------------------------------------------------------------
 # Config loading
@@ -249,8 +249,7 @@ def main():
     ok = 0
     for inst in setup_instances:
         name = inst["name"]
-        port = inst["port"]
-        base_url = f"http://localhost:{port}/{base}/{name}"
+        base_url = build_instance_base_url(inst["port"], inst, base)
         token = tokens.get(name)
 
         if setup_instance(base_url, inst["setup"], name, token, timeout=args.wait):
